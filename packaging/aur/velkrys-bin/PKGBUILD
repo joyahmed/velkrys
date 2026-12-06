@@ -1,0 +1,55 @@
+# Maintainer: Joy Ahmed <joy at zettabyteincorp dot com>
+#
+# Repackages the official .deb from the GitHub release: no build, same binary as the .deb.
+# Bump with packaging/aur/velkrys-bin/bump.sh <version> (reads the release's SHA256SUMS).
+pkgname=velkrys-bin
+_pkgname=velkrys
+pkgver=0.1.4
+pkgrel=1
+pkgdesc="A fast file explorer with real tabs, 100,000-file folders and instant search"
+arch=('x86_64')
+url="https://github.com/joyahmed/velkrys"
+# Velkrys itself is MIT. It links the UnRAR code (freeware licence, not SPDX) for .rar support;
+# the other bundled third-party licences ship in /usr/share/licenses/velkrys-bin/.
+license=('MIT' 'LicenseRef-UnRAR')
+depends=(
+  'cairo'
+  'dbus'
+  'gdk-pixbuf2'
+  'glib2'
+  'glibc'
+  'gtk3'
+  'hicolor-icon-theme'
+  'libayatana-appindicator' # tray icon, loaded at run time (dlopen)
+  'libgcc'
+  'libsoup3'
+  'libstdc++'
+  'webkit2gtk-4.1'
+)
+optdepends=('xdg-utils: open files with their default apps')
+provides=("${_pkgname}")
+conflicts=("${_pkgname}")
+options=('!strip' '!debug')
+source=("LICENSE-${pkgver}::https://raw.githubusercontent.com/joyahmed/velkrys/v${pkgver}/LICENSE")
+source_x86_64=("${_pkgname}-${pkgver}-amd64.deb::${url}/releases/download/v${pkgver}/Velkrys_${pkgver}_amd64.deb")
+sha256sums=('786593c30356fc9f83f5e539eaec6421be196883b0d98b7f480df1a82f8b0881')
+sha256sums_x86_64=('981321b5bbf85243440b97bc5019682ef6c5aa76b5a1ea0f446de521fcd7cfaf')
+
+package() {
+  bsdtar -xf data.tar.* -C "${pkgdir}"
+
+  # The .deb puts its 256 px icon in a "256x256@2" folder, which is not a hicolor size:
+  # move it to 256x256 (the image is 256x256) so icon themes find it.
+  local _odd="${pkgdir}/usr/share/icons/hicolor/256x256@2"
+  if [[ -d "${_odd}" ]]; then
+    install -Dm644 "${_odd}/apps/${_pkgname}.png" \
+      "${pkgdir}/usr/share/icons/hicolor/256x256/apps/${_pkgname}.png"
+    rm -r "${_odd}"
+  fi
+
+  # The app reads its licences from /usr/lib/Velkrys/LICENSES; link them where Arch expects them.
+  install -Dm644 "LICENSE-${pkgver}" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  ln -s /usr/lib/Velkrys/LICENSES "${pkgdir}/usr/share/licenses/${pkgname}/third-party"
+
+  chmod 755 "${pkgdir}/usr" "${pkgdir}/usr/bin" "${pkgdir}/usr/share" "${pkgdir}/usr/lib"
+}
