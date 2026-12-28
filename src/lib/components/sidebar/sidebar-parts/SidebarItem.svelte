@@ -43,20 +43,19 @@
       item.status?.label,
       item.unreachable ? 'did not answer lately' : undefined,
       item.running ? 'running' : undefined,
+      item.missing ? 'does not exist yet, click to create it' : undefined,
     ]
       .filter(Boolean)
       .join(' — '),
   );
 
-  const renaming = $derived(
-    item.location?.kind === 'path' && driveRename.isTarget(item.location.path, 'sidebar'),
-  );
+  const renaming = $derived(driveRename.isTarget(item.key, 'sidebar'));
 </script>
 
 <div class="group relative mr-1 shrink-0">
   <button
     type="button"
-    class="rounded-control hover:bg-subtle-hover active:bg-subtle-pressed h-navitem relative flex w-full items-center gap-3 pr-2 text-left text-sm {nested
+    class="rounded-control hover:bg-subtle-hover active:bg-subtle-pressed h-navitem relative flex w-full items-center gap-3 pr-2 text-left text-sm [--note-left:4rem] {nested
       ? 'pl-8'
       : 'pl-3'} {active || dragover ? 'bg-subtle-selected' : ''} {dragover
       ? 'outline-accent outline-1'
@@ -66,8 +65,9 @@
     data-mac="sidebar-row"
     data-active={active}
     data-unreachable={item.unreachable || undefined}
+    data-missing={item.missing ? true : undefined}
     title={tip}
-    disabled={!item.location && !item.run}
+    disabled={!item.location && !item.run && !item.missing}
     onclick={onselect}
     {oncontextmenu}
   >
@@ -101,15 +101,22 @@
         {#if item.expandable}<Glyph name="chevronRight" size={9} />{/if}
       </span>
     {/if}
-    <Glyph name={item.glyph} size={16} color={item.color} class="mac-sidebar-icon" />
+    <Glyph
+      name={item.glyph}
+      size={16}
+      color={item.color}
+      class="mac-sidebar-icon {item.missing ? 'opacity-50' : ''}"
+    />
     <!-- the label truncates and the tag keeps its width: rows are one fixed height. A drive's
          usage bar hangs 3px under its own text column (label start to tag end), never under the
-         icon or out to the panel edge; the label and bar centre as one block on the icon. -->
+         icon or out to the panel edge; the label and bar centre as one block on the icon.
+         A missing folder's label fades to 70%: at 50% it is 3.2:1 on the light sidebar. -->
     <span class="flex min-w-0 flex-1 flex-col">
       <span class="flex min-w-0 items-baseline gap-2 {item.usage ? 'leading-4' : ''}">
-        {#if renaming}<DriveRenameBox />{:else}<span class="min-w-0 flex-1 truncate"
-            >{item.label}</span
+        {#if renaming}<DriveRenameBox />{:else}<span
+            class="min-w-0 flex-1 truncate {item.missing ? 'opacity-70' : ''}">{item.label}</span
           >{/if}
+        {#if item.missing}<span class="sr-only">, does not exist yet</span>{/if}
         {#if item.tag}<span class="text-text-secondary shrink-0 text-xs">{item.tag}</span>{/if}
         {#if item.running}
           <span
@@ -130,9 +137,10 @@
         <span class="sr-only">, {item.usage.caption}</span>
       {/if}
     </span>
-    {#if onunpin}<span class="w-5 shrink-0"></span>{/if}
+    <!-- the open name box takes the Unpin button's room: a narrow sidebar has none to spare -->
+    {#if onunpin && !renaming}<span class="w-5 shrink-0"></span>{/if}
   </button>
-  {#if onunpin}
+  {#if onunpin && !renaming}
     <button
       type="button"
       class="rounded-control hover:bg-subtle-hover text-text-secondary absolute top-1/2 right-1 grid size-5 -translate-y-1/2 place-items-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100"

@@ -98,6 +98,14 @@ fn bus_of(letter: &str) -> Option<u32> {
     Some(desc.BusType as u32)
 }
 
+/// The type as Windows has it on record, without reading the disk, so a sleeping hard disk can
+/// be told from a dead share while `probe` still waits. A USB hard disk reads `Fixed` here.
+pub fn quick_type(root: &str) -> DriveType {
+    let root_w = wide(root);
+    // SAFETY: a NUL-terminated root, live for the call.
+    type_of(unsafe { GetDriveTypeW(root_w.as_ptr()) }, None)
+}
+
 /// Label, file system, read-only flag, sizes and type of the volume at `root` (`E:\`). ⛔ Under
 /// `QuietDriveErrors`: an empty card reader must not raise Windows' "no disk" box.
 pub fn probe(root: &str) -> Probe {
@@ -141,6 +149,11 @@ pub fn probe(root: &str) -> Probe {
     };
     // SAFETY: a NUL-terminated root, live for the call.
     let raw_type = unsafe { GetDriveTypeW(root_w.as_ptr()) };
+    // a share goes by the name it was given on this PC, else by its own (`core/net_name.rs`)
+    let label = match crate::core::net_name::mapped(root) {
+        Some(m) if m.name.is_some() || label.is_none() => Some(m.label()),
+        _ => label,
+    };
     // only a FIXED drive can be a USB disk in disguise; asking the others costs a device open
     let bus = if raw_type == 3 {
         letter_of(root).and_then(|l| bus_of(&l))

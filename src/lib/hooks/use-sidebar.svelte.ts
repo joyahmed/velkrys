@@ -14,9 +14,12 @@ import {
 import { useDropTarget } from '$lib/hooks/use-drop-target.svelte';
 import { useMenu, type MenuItem } from '$lib/hooks/use-menu.svelte';
 import { actions } from '$lib/state/actions.svelte';
+import { confirm } from '$lib/state/confirm.svelte';
 import { places } from '$lib/state/places.svelte';
 import { settings } from '$lib/state/settings.svelte';
 import { tabs } from '$lib/state/tabs.svelte';
+import type { KnownFolder } from '$lib/types/shell';
+import { pathLocation } from '$lib/utils/location';
 
 export const useSidebar = () => {
   const drop = useDropTarget();
@@ -30,7 +33,25 @@ export const useSidebar = () => {
   const isDragover = (item: SidebarItem) =>
     item.location?.kind === 'path' && drop.isTarget(item.location.path, 'sidebar');
 
+  /** a built-in folder that does not exist (Linux): ask, then make it and open it */
+  const createMissing = async (folder: KnownFolder) => {
+    const tab = tabs.active;
+    const ok = await confirm.ask({
+      title: `Create the ${folder.label} folder?`,
+      message: `This folder does not exist yet. Velkrys will create it here:\n${folder.path}`,
+      okLabel: 'Create folder',
+      danger: false,
+    });
+    if (!ok) return;
+    try {
+      await tab.navigate(pathLocation(await places.createFolder(folder)));
+    } catch (e) {
+      actions.notify(String(e), 'error');
+    }
+  };
+
   const select = (item: SidebarItem) => {
+    if (item.missing) return void createMissing(item.missing);
     if (item.run) return void item.run();
     if (item.location) void tabs.active.navigate(item.location);
   };

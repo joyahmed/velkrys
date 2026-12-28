@@ -7,16 +7,13 @@
 # not here.
 name: Release build
 
-on:
+on: # manual only: no automatic GitHub-hosted runs
   workflow_dispatch:
     inputs:
       updater:
         description: 'Self-updating build (plan 22.5). Needs the TAURI_SIGNING_PRIVATE_KEY secret (JOY Q9).'
         type: boolean
         default: false
-  push:
-    tags:
-      - 'v*'
 
 permissions:
   contents: read
@@ -40,7 +37,7 @@ jobs:
   # cargo test. Ubuntu only (cheapest minutes); the builds below wait for it.
   gate:
     name: Gate (bun run gate)
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-22.04 # hosted-ok: manual release, dispatch only
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -73,7 +70,7 @@ jobs:
   windows:
     name: Windows setup.exe (NSIS)
     needs: gate
-    runs-on: windows-latest
+    runs-on: windows-latest # hosted-ok: manual release, dispatch only
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -135,7 +132,7 @@ jobs:
     name: Ubuntu .deb + .rpm + AppImage
     needs: gate
     # Oldest glibc we support: a binary built here runs on newer distros, not the other way.
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-22.04 # hosted-ok: manual release, dispatch only
     timeout-minutes: 60
     env:
       # linuxdeploy is itself an AppImage; extract-and-run avoids needing FUSE on the runner
@@ -174,7 +171,7 @@ jobs:
       # downloads into ~/.cache/tauri with mode 0770, and AppRun-x86_64 is packaged as
       # AppRun.wrapped: others cannot run it, so `firejail --appimage` (AppImageHub's test) says
       # "Permission denied". tauri only downloads and chmods a tool that is missing, so put this
-      # one there first, hash-pinned, at 0755. No repack: updater signatures stay valid.
+      # one there first, hash-pinned, at 0755.
       - name: Pre-seed the AppImage launcher at 0755 (AppImageHub firejail test)
         shell: bash
         run: |
@@ -198,6 +195,22 @@ jobs:
       - name: Check the .deb (glibc, ldd, desktop file, control, metainfo)
         shell: bash
         run: bun scripts/linux-package-check.ts src-tauri/target/release/bundle/deb/*.deb
+
+      # Public issue #1: the build box's libwayland clashes with a newer Mesa (blank window on
+      # Arch). Repacks the AppImage without it and fails if any is left. Runs before the checks,
+      # the SHA-256 and the upload. An updater signature from `tauri build` no longer fits the
+      # repacked file, so it is made again (key: the env at the top, only set for `updater`).
+      - name: Take the bundled libwayland out of the AppImage
+        shell: bash
+        run: |
+          for f in src-tauri/target/release/bundle/appimage/*.AppImage; do
+            bash scripts/linux-appimage-strip-wayland.sh "$f"
+            if [ -f "$f.sig" ]; then
+              rm "$f.sig"
+              bun run tauri signer sign --app-version "$(jq -er .version src-tauri/tauri.conf.json)" "$f"
+              test -s "$f.sig"
+            fi
+          done
 
       # Fails the job if any squashfs entry lacks o+r, any folder or executable lacks o+x
       # (catches tauri ignoring the pre-seed above), or any ELF inside needs GLIBC > 2.35.
@@ -242,7 +255,7 @@ jobs:
   fedora-rpm:
     name: Fedora .rpm install check
     needs: linux
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-latest # hosted-ok: manual release, dispatch only
     timeout-minutes: 20
     container: fedora:latest
     steps:
@@ -289,7 +302,7 @@ jobs:
   macos:
     name: Mac universal .dmg (ad-hoc signed)
     needs: gate
-    runs-on: macos-latest
+    runs-on: macos-latest # hosted-ok: manual release, dispatch only
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4

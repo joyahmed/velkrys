@@ -18,7 +18,7 @@
   <!-- skipped (empty) sections are not in the list, so they draw no divider either -->
   {#each bar.sections as section, i (section.key)}
     {#if i > 0}
-      <div class="bg-divider my-2 ml-3 h-px" data-mac="sidebar-sep"></div>
+      <div class="bg-divider my-2 ml-3 h-px shrink-0" data-mac="sidebar-sep"></div>
     {/if}
     {#if section.title}
       <SectionHeader

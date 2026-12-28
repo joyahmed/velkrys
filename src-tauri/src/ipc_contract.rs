@@ -456,6 +456,14 @@ fn samples() -> Vec<(&'static str, Vec<Value>)> {
             }])],
         ),
         (
+            "missing_known_folders",
+            vec![v(vec![KnownFolder {
+                key: "music",
+                label: "Music",
+                path: "/home/alex/Musique".into(),
+            }])],
+        ),
+        (
             "shell_verbs",
             vec![v([
                 VerbScope::Directory,

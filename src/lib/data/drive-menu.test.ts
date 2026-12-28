@@ -52,9 +52,30 @@ describe('the drive menu rows', () => {
       ]);
   });
 
-  it('a network drive has Properties and Copy as path only', () => {
+  it('a network drive on a Mac or Linux has Properties and Copy as path only', () => {
     const net = drive({ driveType: 'network', canRename: false, path: 'Z:\\' });
     expect(shown(driveMenuItems(net, 'sidebar', on()))).toEqual(['copy-path', 'properties']);
+  });
+
+  it('a network drive on Windows has Rename, whatever file system the server reports', () => {
+    for (const fileSystem of ['NTFS', 'cifs', '9P', null]) {
+      const h = on();
+      const net = drive({ driveType: 'network', path: 'V:\\', fileSystem });
+      expect(renameRefusal(net)).toBeNull();
+      const items = driveMenuItems(net, 'sidebar', h);
+      expect(shown(items)).toEqual(['copy-path', 'rename-drive', 'properties']);
+      row(items, 'rename-drive').run();
+      expect(h.rename).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('Rename says which row it was opened on; the drive itself when nobody says', () => {
+    const h = on();
+    const d = drive({});
+    row(driveMenuItems(d, 'sidebar', h, 'net:C:\\'), 'rename-drive').run();
+    expect(h.rename).toHaveBeenLastCalledWith(d, 'sidebar', 'net:C:\\');
+    row(driveMenuItems(d, 'sidebar', h), 'rename-drive').run();
+    expect(h.rename).toHaveBeenLastCalledWith(d, 'sidebar', 'C:\\');
   });
 
   it('an optical drive can eject but not rename', () => {
@@ -85,7 +106,7 @@ describe('the drive menu rows', () => {
     row(items, 'properties').run();
     expect(h.eject).toHaveBeenCalledWith(d);
     expect(h.copyPath).toHaveBeenCalledWith('C:\\');
-    expect(h.rename).toHaveBeenCalledWith(d, 'tile');
+    expect(h.rename).toHaveBeenCalledWith(d, 'tile', 'C:\\');
     expect(h.properties).toHaveBeenCalledWith(d);
   });
 

@@ -16,7 +16,9 @@
   }
   let { tile, tabindex, onopen, oncontextmenu }: Props = $props();
 
-  const renaming = $derived(driveRename.isTarget(tile.path, 'tile'));
+  const renaming = $derived(driveRename.isTarget(tile.key, 'tile'));
+  /** a network drive's note floats over the bar and the size: they step aside, keeping their room */
+  const noted = $derived(renaming && driveRename.target?.network === true);
 
   // Enter or Space opens; Shift+F10 / the Menu key ask for the context menu, as on a file row —
   // sent as a `contextmenu` event at the tile so whatever menu is wired up above gets it.
@@ -51,12 +53,16 @@
 >
   <Glyph name="drive" size={40} color="#9aa4b2" class="h-12 w-12" />
   <div class="flex min-w-0 flex-1 flex-col gap-1">
-    {#if renaming}<DriveRenameBox />{:else}<span class="truncate text-sm">{tile.label}</span>{/if}
+    {#if renaming}<span class="relative flex"><DriveRenameBox /></span>{:else}<span
+        class="truncate text-sm">{tile.label}</span
+      >{/if}
     {#if tile.usedFraction !== null}
-      <UsageBar thick fraction={tile.usedFraction} level={tile.critical ? 'critical' : 'ok'} />
+      <div class={noted ? 'invisible' : ''}>
+        <UsageBar thick fraction={tile.usedFraction} level={tile.critical ? 'critical' : 'ok'} />
+      </div>
     {/if}
     {#if tile.caption !== null}
-      <span class="text-text-secondary truncate">{tile.caption}</span>
+      <span class="text-text-secondary truncate {noted ? 'invisible' : ''}">{tile.caption}</span>
     {/if}
   </div>
 </div>

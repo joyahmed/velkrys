@@ -60,8 +60,9 @@ pub fn ejectable(drive_type: DriveType, path: &str) -> bool {
 /// (23.0.3) shows `diskutil rename /` cannot work even with an administrator password.
 pub const MAC_BOOT_RENAME: bool = true;
 
-/// Is a Rename row offered at all. Network and optical drives never; Linux `/` never; the Mac
-/// startup disk only while `MAC_BOOT_RENAME`. A drive whose file system cannot be renamed DOES
+/// Is a Rename row offered at all. Optical drives never; network drives on Windows only, where
+/// the name is this PC's own (`core/net_name.rs`); Linux `/` never; the Mac startup disk only
+/// while `MAC_BOOT_RENAME`. A drive whose file system cannot be renamed DOES
 /// get the row: clicking it explains why (`check_label`).
 pub fn can_rename(drive_type: DriveType, path: &str) -> bool {
     can_rename_on(std::env::consts::OS, drive_type, path)
@@ -69,8 +70,11 @@ pub fn can_rename(drive_type: DriveType, path: &str) -> bool {
 
 /// `can_rename` for a named OS (`std::env::consts::OS`), so a test can ask for any of them.
 pub fn can_rename_on(os: &str, drive_type: DriveType, path: &str) -> bool {
-    if matches!(drive_type, DriveType::Network | DriveType::Optical) {
+    if drive_type == DriveType::Optical {
         return false;
+    }
+    if drive_type == DriveType::Network {
+        return os == "windows";
     }
     if os == "linux" && path == "/" {
         return false;
@@ -569,8 +573,11 @@ mod tests {
     }
 
     #[test]
-    fn network_optical_and_linux_root_offer_no_rename() {
-        assert!(!can_rename_on("windows", DriveType::Network, "Z:\\"));
+    fn only_windows_renames_a_network_drive_and_optical_and_linux_root_never() {
+        assert!(can_rename_on("windows", DriveType::Network, "Z:\\"));
+        assert!(!can_rename_on("macos", DriveType::Network, "/Volumes/n"));
+        assert!(!can_rename_on("linux", DriveType::Network, "/mnt/n"));
+        assert!(!can_rename_on("windows", DriveType::Optical, "D:\\"));
         assert!(!can_rename_on("macos", DriveType::Optical, "/Volumes/DVD"));
         assert!(!can_rename_on("linux", DriveType::Fixed, "/"));
         assert!(can_rename_on("linux", DriveType::Fixed, "/mnt/data"));

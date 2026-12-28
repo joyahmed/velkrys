@@ -4,6 +4,10 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+use crate::core::drive::DriveType;
+use crate::core::net_name::{self, Mapped};
+use crate::core::places_unix::DriveRoot;
+
 /// What the place that holds the known folders and the drives is called on this OS: Joy's
 /// decision of 2026-09-25 (plan 10, B.2). ⛔ A display label only. Its key is `this-pc` on every
 /// platform, in the type, in `settings.json` (`startPlace`, `sidebarCollapsed`) and in the
@@ -65,7 +69,7 @@ pub struct DriveInfo {
     /// `false` on Windows.
     pub network: bool,
     /// What kind of drive it is (plan 23). `unknown` for a drive that did not answer in time.
-    pub drive_type: crate::core::drive::DriveType,
+    pub drive_type: DriveType,
     /// `NTFS`, `FAT32`, `exFAT`, `apfs`, `ext4` … as the OS spells it; `None` when it would not
     /// say (unknown is not "").
     pub file_system: Option<String>,
@@ -82,7 +86,7 @@ pub(crate) struct Volume {
     pub total_bytes: Option<u64>,
     pub free_bytes: Option<u64>,
     pub file_system: Option<String>,
-    pub drive_type: crate::core::drive::DriveType,
+    pub drive_type: DriveType,
 }
 
 impl Volume {
@@ -94,7 +98,7 @@ impl Volume {
             total_bytes,
             free_bytes,
             file_system: None,
-            drive_type: crate::core::drive::DriveType::Fixed,
+            drive_type: DriveType::Fixed,
         }
     }
 }
@@ -120,22 +124,65 @@ const KNOWN: [(&str, &str, &str); 6] = [
 /// names are localised; on macOS the folders are fixed English names under `$HOME`. Only
 /// folders that exist are listed.
 pub fn known_folders(profile: &Path) -> Vec<KnownFolder> {
-    #[cfg(target_os = "linux")]
-    {
-        let dirs = read_user_dirs(profile);
-        known_folders_with(profile, move |key| {
-            dirs.iter().find(|(k, _)| *k == key).map(|(_, p)| p.clone())
-        })
+    known_folders_with(profile, user_dirs_lookup(profile))
+}
+
+/// The known folders this account does not have yet, so the Linux sidebar can show them dimmed
+/// and offer to make them. A fresh Ubuntu has no Music until something creates it, while Windows
+/// and macOS always make all six, so this is empty there. A folder switched off in
+/// `user-dirs.dirs` is gone on purpose, so it is not missing. ⛔ Only looks: it creates nothing.
+pub fn missing_known_folders(profile: &Path) -> Vec<KnownFolder> {
+    if !cfg!(target_os = "linux") {
+        return Vec::new();
     }
-    #[cfg(not(target_os = "linux"))]
-    known_folders_with(profile, shell_known_folder)
+    missing_with(profile, user_dirs_lookup(profile), &switched_off(profile))
+}
+
+/// Makes one missing known folder and answers its path. ⛔ By key, never by path: the page can
+/// only name one of `KNOWN`, and where that key leads is decided here. Linux only.
+pub fn create_known_folder(profile: &Path, key: &str) -> Result<String, String> {
+    if !cfg!(target_os = "linux") {
+        return Err("Creating a known folder is only for Linux".into());
+    }
+    create_with(profile, key, user_dirs_lookup(profile))
+}
+
+/// Where this OS says a known folder is, by key; `None` means "the usual name in the profile".
+#[cfg(target_os = "linux")]
+fn user_dirs_lookup(profile: &Path) -> impl Fn(&'static str) -> Option<PathBuf> {
+    let dirs = read_user_dirs(profile);
+    move |key| {
+        dirs.iter()
+            .find(|(k, _)| *k == key)
+            .and_then(|(_, p)| p.clone())
+    }
+}
+
+/// The keys the person switched off in `user-dirs.dirs` (`XDG_VIDEOS_DIR="$HOME/"`).
+#[cfg(target_os = "linux")]
+fn switched_off(profile: &Path) -> Vec<&'static str> {
+    read_user_dirs(profile)
+        .into_iter()
+        .filter(|(_, path)| path.is_none())
+        .map(|(key, _)| key)
+        .collect()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn switched_off(_profile: &Path) -> Vec<&'static str> {
+    Vec::new()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn user_dirs_lookup(_profile: &Path) -> impl Fn(&'static str) -> Option<PathBuf> {
+    shell_known_folder
 }
 
 /// `$XDG_CONFIG_HOME/user-dirs.dirs` (else `~/.config/…`), parsed. Empty when it is missing,
 /// so every folder falls back to its English name under `$HOME` — and is still listed only if
 /// that exists.
 #[cfg(target_os = "linux")]
-fn read_user_dirs(home: &Path) -> Vec<(&'static str, PathBuf)> {
+fn read_user_dirs(home: &Path) -> Vec<(&'static str, Option<PathBuf>)> {
     let config = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
@@ -149,23 +196,84 @@ fn read_user_dirs(home: &Path) -> Vec<(&'static str, PathBuf)> {
     }
 }
 
-/// The same, with the shell lookup injected so a test can run against a scratch profile.
+/// Every known folder with the place it should be, whether or not it is there. The lookup is
+/// injected so a test can run against a scratch profile.
+fn resolve_known(
+    profile: &Path,
+    lookup: impl Fn(&'static str) -> Option<PathBuf>,
+) -> impl Iterator<Item = (KnownFolder, PathBuf)> {
+    let profile = profile.to_path_buf();
+    KNOWN.iter().map(move |&(key, label, dir)| {
+        let path = lookup(key).unwrap_or_else(|| profile.join(dir));
+        let folder = KnownFolder {
+            key,
+            label,
+            path: path.to_string_lossy().into_owned(),
+        };
+        (folder, path)
+    })
+}
+
 fn known_folders_with(
     profile: &Path,
     lookup: impl Fn(&'static str) -> Option<PathBuf>,
 ) -> Vec<KnownFolder> {
-    KNOWN
-        .iter()
-        .map(|(key, label, dir)| KnownFolder {
-            key,
-            label,
-            path: lookup(key)
-                .unwrap_or_else(|| profile.join(dir))
-                .to_string_lossy()
-                .into_owned(),
-        })
-        .filter(|f| Path::new(&f.path).is_dir())
+    resolve_known(profile, lookup)
+        .filter(|(_, path)| path.is_dir())
+        .map(|(folder, _)| folder)
         .collect()
+}
+
+fn missing_with(
+    profile: &Path,
+    lookup: impl Fn(&'static str) -> Option<PathBuf>,
+    off: &[&str],
+) -> Vec<KnownFolder> {
+    resolve_known(profile, lookup)
+        .filter(|(folder, path)| !path.is_dir() && !off.contains(&folder.key))
+        .map(|(folder, _)| folder)
+        .collect()
+}
+
+fn create_with(
+    profile: &Path,
+    key: &str,
+    lookup: impl Fn(&'static str) -> Option<PathBuf>,
+) -> Result<String, String> {
+    let (folder, path) = resolve_known(profile, lookup)
+        .find(|(folder, _)| folder.key == key)
+        .ok_or("Not a known folder")?;
+    let made = if really_under(profile, &path) {
+        std::fs::create_dir_all(&path)
+    } else {
+        // Outside the home, one level only: the parents of `/media/alex/Disk/Music` are a disk
+        // that is not plugged in, and making them would fill its mount point.
+        std::fs::create_dir(&path)
+    };
+    match made {
+        Ok(()) => Ok(folder.path),
+        // someone else made it first, or it was there all along
+        Err(_) if path.is_dir() => Ok(folder.path),
+        Err(e) => Err(format!("Could not create {}: {e}", folder.path)),
+    }
+}
+
+/// Whether creating `path` with its parents stays inside `home`. A `starts_with` on the text is
+/// not enough: `$HOME/../../srv/x` and a link in the home that leads to another disk both pass
+/// it. So a path with `..` is refused, and the nearest parent that exists is asked where it
+/// really is.
+fn really_under(home: &Path, path: &Path) -> bool {
+    use std::path::Component;
+    if path.components().any(|c| c == Component::ParentDir) {
+        return false;
+    }
+    let Ok(home) = home.canonicalize() else {
+        return false;
+    };
+    path.ancestors()
+        .find(|p| p.exists())
+        .and_then(|p| p.canonicalize().ok())
+        .is_some_and(|p| p.starts_with(&home))
 }
 
 #[cfg(windows)]
@@ -252,16 +360,20 @@ const SLOW_DRIVE_MS: u128 = 2000;
 /// `velkrys.log`), and C: and D: must not wait that long for it.
 const DRIVE_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
 
-/// What a drive that did not answer in `DRIVE_WAIT` is called. On Windows that is in practice a
-/// mapped share whose server is gone; off Windows only a local drive is ever asked, and its
-/// mount point already names it.
+/// What a drive that did not answer in `DRIVE_WAIT` is called when this PC has no record of a
+/// share behind it (`net_name::Mapped` names those). Off Windows only a local drive is ever
+/// asked, and its mount point already names it.
 #[cfg(windows)]
-fn unanswered_label(_root: &str) -> String {
-    "Network drive".into()
+fn unanswered_label(_root: &str, drive_type: DriveType) -> String {
+    match drive_type {
+        DriveType::Network | DriveType::Unknown => "Network drive".into(),
+        // the same words as a drive without a label (`volume_info`)
+        _ => "Local Disk".into(),
+    }
 }
 
 #[cfg(not(windows))]
-fn unanswered_label(root: &str) -> String {
+fn unanswered_label(root: &str, _drive_type: DriveType) -> String {
     crate::core::places_unix::mount_leaf(root)
 }
 
@@ -272,20 +384,77 @@ fn unanswered_label(root: &str) -> String {
 /// the letters in a row made that the sum instead of the longest. Waiting for the longest still
 /// held the whole sidebar for it, so the wait is now capped too (`list_drives`).
 pub fn drives() -> Vec<DriveInfo> {
-    list_drives(drive_list(), volume_info, DRIVE_WAIT)
+    list_drives(drive_list(), volume_info, known, DRIVE_WAIT)
 }
 
 /// `volume_info`'s shape: a drive's root in, what the volume says out.
 type VolumeProbe = fn(&str) -> Volume;
 
+/// What this PC knows of a drive without asking the drive itself, or the server behind it.
+#[derive(Debug, Clone)]
+pub struct Known {
+    pub drive_type: DriveType,
+    /// The share behind a mapped letter (Windows).
+    pub mapped: Option<Mapped>,
+}
+
+/// `known`'s shape.
+type KnownProbe = fn(&str) -> Known;
+
+/// `Known` for the drive at `root`. Off Windows the type stays `Unknown`: `refine` finds it.
+pub fn known(root: &str) -> Known {
+    let mapped = net_name::mapped(root);
+    #[cfg(windows)]
+    let drive_type = match mapped {
+        Some(_) => DriveType::Network,
+        None => crate::core::drive_windows::quick_type(root),
+    };
+    #[cfg(not(windows))]
+    let drive_type = DriveType::Unknown;
+    Known { drive_type, mapped }
+}
+
+/// What a drive's thread sends: first what this PC knows by itself, then the whole row.
+enum Answer {
+    Known(usize, Known),
+    Row(usize, DriveInfo),
+}
+
+/// The row of a drive whose volume was not asked, or did not answer in time. ⚠️ Slow is not a
+/// reason to lose Rename: a hard disk that has to spin up first is still a local disk, and
+/// `rename_drive` waits for it. A mapped share keeps its name and its Rename too: both live on
+/// this PC, not on the server. Only a drive nothing is known of (`None`: not even its type came
+/// back), or a remote letter with no share behind it, offers none.
+pub fn unanswered_row(root: DriveRoot, known: Option<Known>) -> DriveInfo {
+    use crate::core::drive::can_rename;
+    let answered = known.is_some();
+    let Known { drive_type, mapped } = known.unwrap_or(Known {
+        drive_type: DriveType::Unknown,
+        mapped: None,
+    });
+    let nameable = answered && (drive_type != DriveType::Network || mapped.is_some());
+    DriveInfo {
+        can_rename: nameable && can_rename(drive_type, &root.path),
+        label: mapped.map_or_else(|| unanswered_label(&root.path, drive_type), |m| m.label()),
+        path: root.path,
+        total_bytes: None,
+        free_bytes: None,
+        network: root.network,
+        drive_type,
+        file_system: None,
+        ejectable: false,
+    }
+}
+
 /// The listing behind `drives`, with the probe and the wait as parameters so a test can make a
 /// drive slow without a network. ⛔ It never waits more than `wait` in all: a drive that has
-/// not answered by then is listed with what is known without asking it (its path,
-/// `unanswered_label`, sizes `None` so no bar), and its thread is left to finish on its own and
+/// not answered by then is listed with what is known without asking it (`unanswered_row`: its
+/// path, a name, sizes `None` so no bar), and its thread is left to finish on its own and
 /// log how long it really took. Rows come back in the order of `roots`.
 fn list_drives(
-    roots: Vec<crate::core::places_unix::DriveRoot>,
+    roots: Vec<DriveRoot>,
     query: VolumeProbe,
+    known: KnownProbe,
     wait: std::time::Duration,
 ) -> Vec<DriveInfo> {
     let deadline = std::time::Instant::now() + wait;
@@ -300,6 +469,7 @@ fn list_drives(
             // names the letter. `debug`, so a release build does not record it (A.4), and
             // because a drive letter plus a timing is diagnostic, not something to ship.
             let started = std::time::Instant::now();
+            let _ = tx.send(Answer::Known(i, known(&root.path)));
             let info = describe(root, query);
             let ms = started.elapsed().as_millis();
             let root = &info.path;
@@ -309,16 +479,18 @@ fn list_drives(
                 log::debug!("drives: {root} took {ms} ms");
             }
             // the listing may have stopped waiting for this one; then nobody receives it
-            let _ = tx.send((i, info));
+            let _ = tx.send(Answer::Row(i, info));
         });
     }
     drop(tx);
     let mut answers: Vec<Option<DriveInfo>> = vec![None; roots.len()];
+    let mut knowns: Vec<Option<Known>> = vec![None; roots.len()];
     let mut all_finished = false;
     while answers.iter().any(Option::is_none) {
         let left = deadline.saturating_duration_since(std::time::Instant::now());
         match rx.recv_timeout(left) {
-            Ok((i, info)) => answers[i] = Some(info),
+            Ok(Answer::Known(i, k)) => knowns[i] = Some(k),
+            Ok(Answer::Row(i, info)) => answers[i] = Some(info),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                 all_finished = true;
@@ -334,7 +506,8 @@ fn list_drives(
     roots
         .into_iter()
         .zip(answers)
-        .filter_map(|(root, answer)| match answer {
+        .zip(knowns)
+        .filter_map(|((root, answer), known)| match answer {
             Some(info) => Some(info),
             None if all_finished => {
                 log::error!("drives: {}'s thread panicked and was dropped", root.path);
@@ -346,17 +519,7 @@ fn list_drives(
                     root.path,
                     wait.as_millis()
                 );
-                Some(DriveInfo {
-                    label: unanswered_label(&root.path),
-                    path: root.path,
-                    total_bytes: None,
-                    free_bytes: None,
-                    network: root.network,
-                    drive_type: crate::core::drive::DriveType::Unknown,
-                    file_system: None,
-                    can_rename: false,
-                    ejectable: false,
-                })
+                Some(unanswered_row(root, known))
             }
         })
         .collect()
@@ -371,7 +534,7 @@ fn describe(
     root: crate::core::places_unix::DriveRoot,
     query: impl FnOnce(&str) -> Volume,
 ) -> DriveInfo {
-    use crate::core::drive::{can_rename, ejectable, DriveType};
+    use crate::core::drive::{can_rename, ejectable};
     if root.network {
         return DriveInfo {
             label: crate::core::places_unix::mount_leaf(&root.path),
@@ -387,8 +550,12 @@ fn describe(
     }
     let mut volume = query(&root.path);
     refine(&root, &mut volume);
+    // a remote letter with no share path behind it (some file system drivers) has nowhere to keep
+    // a name
+    let nameable =
+        volume.drive_type != DriveType::Network || net_name::mapped(&root.path).is_some();
     DriveInfo {
-        can_rename: can_rename(volume.drive_type, &root.path),
+        can_rename: nameable && can_rename(volume.drive_type, &root.path),
         ejectable: ejectable(volume.drive_type, &root.path),
         path: root.path,
         label: volume.label,
@@ -697,6 +864,163 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A scratch home inside a scratch folder, so a test can also look beside the home.
+    fn scratch(name: &str) -> (PathBuf, PathBuf) {
+        let base = std::env::temp_dir().join(format!("velkrys-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let home = base.join("home");
+        fs::create_dir_all(&home).unwrap();
+        (base, home)
+    }
+
+    fn only(key: &'static str, path: PathBuf) -> impl Fn(&'static str) -> Option<PathBuf> {
+        move |k| (k == key).then(|| path.clone())
+    }
+
+    #[test]
+    fn missing_known_folders_are_listed_apart_and_looking_creates_nothing() {
+        let (base, home) = scratch("missing");
+        fs::create_dir(home.join("Desktop")).unwrap();
+        fs::create_dir(home.join("Pictures")).unwrap();
+        let musique = home.join("Musique");
+
+        let missing = missing_with(&home, only("music", musique.clone()), &[]);
+        let keys: Vec<_> = missing.iter().map(|f| f.key).collect();
+        assert_eq!(keys, ["downloads", "documents", "music", "videos"]);
+        let music = missing.iter().find(|f| f.key == "music").unwrap();
+        assert_eq!(music.path, musique.to_string_lossy());
+
+        let there: Vec<_> = known_folders_with(&home, only("music", musique))
+            .iter()
+            .map(|f| f.key)
+            .collect();
+        assert_eq!(there, ["desktop", "pictures"]);
+        assert_eq!(fs::read_dir(&home).unwrap().count(), 2);
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_folder_switched_off_is_not_missing() {
+        let (base, home) = scratch("off");
+        let missing = missing_with(&home, |_| None, &["music", "videos"]);
+        let keys: Vec<_> = missing.iter().map(|f| f.key).collect();
+        assert_eq!(keys, ["desktop", "downloads", "documents", "pictures"]);
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_known_folder_is_created_by_key_and_twice_is_fine() {
+        let (base, home) = scratch("create");
+        let deep = home.join("Médias").join("Musique");
+        let made = create_with(&home, "music", only("music", deep.clone())).unwrap();
+        assert_eq!(made, deep.to_string_lossy());
+        assert!(deep.is_dir());
+
+        fs::write(deep.join("song"), "x").unwrap();
+        assert_eq!(
+            create_with(&home, "music", only("music", deep.clone())),
+            Ok(made)
+        );
+        assert!(deep.join("song").is_file());
+
+        create_with(&home, "documents", |_| None).unwrap();
+        assert!(home.join("Documents").is_dir());
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn only_a_known_key_creates_anything() {
+        let (base, home) = scratch("badkey");
+        let path = home.join("x").to_string_lossy().into_owned();
+        for key in ["", "nope", "Music", "../music", "/tmp/x", path.as_str()] {
+            assert!(create_with(&home, key, |_| None).is_err(), "{key}");
+        }
+        assert_eq!(fs::read_dir(&home).unwrap().count(), 0);
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_file_in_the_way_is_an_error_and_stays() {
+        let (base, home) = scratch("file");
+        fs::write(home.join("Music"), "mine").unwrap();
+        assert!(create_with(&home, "music", |_| None).is_err());
+        assert_eq!(fs::read_to_string(home.join("Music")).unwrap(), "mine");
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn outside_the_home_no_parent_is_ever_created() {
+        let (base, home) = scratch("outside");
+        let disk = base.join("disk");
+        // the disk is not mounted: nothing may appear where it would be
+        assert!(create_with(&home, "music", only("music", disk.join("Music"))).is_err());
+        assert!(!disk.exists());
+        // `..` out of the home, through a folder that exists and through one that does not
+        for up in ["..", "new/../.."] {
+            let sly = home.join(up).join("disk").join("Music");
+            assert!(create_with(&home, "music", only("music", sly)).is_err());
+            assert!(!disk.exists() && !home.join("new").exists(), "{up}");
+        }
+        // mounted: the folder itself is made
+        fs::create_dir(&disk).unwrap();
+        create_with(&home, "music", only("music", disk.join("Music"))).unwrap();
+        assert!(disk.join("Music").is_dir());
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_link_out_of_the_home_counts_as_outside() {
+        let (base, home) = scratch("link");
+        let disk = base.join("disk");
+        fs::create_dir(&disk).unwrap();
+        std::os::unix::fs::symlink(&disk, home.join("data")).unwrap();
+        let through = home.join("data").join("a").join("Music");
+        assert!(create_with(&home, "music", only("music", through)).is_err());
+        assert_eq!(fs::read_dir(&disk).unwrap().count(), 0);
+        // a link to a disk that is gone
+        std::os::unix::fs::symlink(base.join("gone"), home.join("Videos")).unwrap();
+        assert!(create_with(&home, "videos", |_| None).is_err());
+        assert!(!base.join("gone").exists());
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn on_linux_the_missing_ones_can_be_created() {
+        if std::env::var_os("XDG_CONFIG_HOME").is_some() {
+            return; // the real user-dirs.dirs would be read, and it may name real folders
+        }
+        let (base, home) = scratch("linux");
+        fs::create_dir(home.join(".config")).unwrap();
+        let names = "XDG_MUSIC_DIR=\"$HOME/Musique\"\n";
+        fs::write(home.join(".config/user-dirs.dirs"), names).unwrap();
+        assert_eq!(missing_known_folders(&home).len(), 6);
+        let made = create_known_folder(&home, "music").unwrap();
+        assert_eq!(made, home.join("Musique").to_string_lossy());
+        assert_eq!(missing_known_folders(&home).len(), 5);
+        assert_eq!(known_folders(&home)[0].path, made);
+        // switched off by the person: not missing, and a folder of that name still shows
+        let names = "XDG_MUSIC_DIR=\"$HOME/Musique\"\nXDG_VIDEOS_DIR=\"$HOME/\"\n";
+        fs::write(home.join(".config/user-dirs.dirs"), names).unwrap();
+        let missing = missing_known_folders(&home);
+        assert!(missing.iter().all(|f| f.key != "videos"), "{missing:?}");
+        assert_eq!(missing.len(), 4);
+        fs::create_dir(home.join("Videos")).unwrap();
+        assert!(known_folders(&home).iter().any(|f| f.key == "videos"));
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    #[cfg(not(target_os = "linux"))]
+    fn off_linux_nothing_is_missing_and_nothing_is_created() {
+        let (base, home) = scratch("offlinux");
+        assert!(missing_known_folders(&home).is_empty());
+        assert!(create_known_folder(&home, "music").is_err());
+        assert_eq!(fs::read_dir(&home).unwrap().count(), 0);
+        fs::remove_dir_all(base).unwrap();
+    }
+
     #[test]
     fn the_init_script_carries_this_platforms_label() {
         let script = platform_init_script();
@@ -739,7 +1063,6 @@ mod tests {
 
     #[test]
     fn a_network_drive_is_never_asked_for_its_sizes() {
-        use crate::core::places_unix::DriveRoot;
         let share = DriveRoot {
             path: "/Volumes/media".into(),
             network: true,
@@ -762,42 +1085,114 @@ mod tests {
         Volume::plain("Disk".into(), Some(10), Some(4))
     }
 
+    fn local_disk(_root: &str) -> Known {
+        Known {
+            drive_type: DriveType::Fixed,
+            mapped: None,
+        }
+    }
+
+    #[test]
+    fn a_mapped_drive_that_does_not_answer_keeps_its_name_and_its_rename() {
+        fn films(root: &str) -> Known {
+            if root != "N:\\" {
+                return local_disk(root);
+            }
+            Known {
+                drive_type: DriveType::Network,
+                mapped: Some(Mapped {
+                    share: r"\\server\media".into(),
+                    name: Some("Films".into()),
+                }),
+            }
+        }
+        let roots = ["C:\\", "N:\\"].map(DriveRoot::local).to_vec();
+        let d = list_drives(roots, slow_n, films, std::time::Duration::from_millis(200));
+        assert_eq!(d[0].label, "Disk");
+        assert_eq!(d[1].label, "Films");
+        assert_eq!(d[1].drive_type, DriveType::Network);
+        assert_eq!(d[1].can_rename, cfg!(windows));
+        assert_eq!((d[1].total_bytes, d[1].free_bytes), (None, None));
+    }
+
     #[test]
     fn a_slow_drive_does_not_hold_up_the_others() {
-        use crate::core::places_unix::DriveRoot;
         let roots = ["C:\\", "N:\\", "D:\\"].map(DriveRoot::local).to_vec();
         let started = std::time::Instant::now();
-        let d = list_drives(roots, slow_n, std::time::Duration::from_millis(200));
+        let d = list_drives(
+            roots,
+            slow_n,
+            local_disk,
+            std::time::Duration::from_millis(200),
+        );
         let took = started.elapsed();
         assert!(took < std::time::Duration::from_secs(1), "waited {took:?}");
         let paths: Vec<_> = d.iter().map(|d| d.path.as_str()).collect();
         assert_eq!(paths, ["C:\\", "N:\\", "D:\\"]);
         assert_eq!((d[0].total_bytes, d[2].free_bytes), (Some(10), Some(4)));
         assert_eq!((d[1].total_bytes, d[1].free_bytes), (None, None));
-        assert_eq!(d[1].label, unanswered_label("N:\\"));
+        assert_eq!(d[1].label, unanswered_label("N:\\", DriveType::Fixed));
         assert!(!d[1].network);
+    }
+
+    /// A hard disk that is asleep answers after the wait: it is still a disk with a name.
+    #[test]
+    fn a_local_drive_that_is_only_slow_keeps_its_rename() {
+        let wait = std::time::Duration::from_millis(200);
+        let d = list_drives(vec![DriveRoot::local("N:\\")], slow_n, local_disk, wait);
+        assert_eq!(d[0].total_bytes, None, "it was the slow row that came back");
+        assert!(d[0].can_rename);
+        assert_eq!(d[0].drive_type, DriveType::Fixed);
+        #[cfg(windows)]
+        assert_eq!(d[0].label, "Local Disk");
+    }
+
+    #[test]
+    fn an_unanswered_drive_offers_rename_only_when_something_is_known_of_it() {
+        let row = |known| unanswered_row(DriveRoot::local("N:\\"), known);
+        let of = |drive_type| {
+            Some(Known {
+                drive_type,
+                mapped: None,
+            })
+        };
+        for t in [DriveType::Fixed, DriveType::Removable, DriveType::Ram] {
+            assert!(row(of(t)).can_rename, "{t:?}");
+        }
+        // a remote letter with no share behind it, a disc, and a drive nothing is known of
+        for k in [of(DriveType::Network), of(DriveType::Optical), None] {
+            assert!(!row(k.clone()).can_rename, "{k:?}");
+        }
     }
 
     #[test]
     fn fast_drives_come_back_without_waiting_out_the_limit() {
-        use crate::core::places_unix::DriveRoot;
         let roots = ["C:\\", "D:\\"].map(DriveRoot::local).to_vec();
         let started = std::time::Instant::now();
-        let d = list_drives(roots, slow_n, std::time::Duration::from_secs(10));
+        let d = list_drives(
+            roots,
+            slow_n,
+            local_disk,
+            std::time::Duration::from_secs(10),
+        );
         assert!(started.elapsed() < std::time::Duration::from_secs(2));
         assert!(d.len() == 2 && d.iter().all(|d| d.total_bytes == Some(10)));
     }
 
     #[test]
     fn a_drive_whose_probe_panics_is_dropped_and_the_rest_come_back_at_once() {
-        use crate::core::places_unix::DriveRoot;
         fn panics_on_e(root: &str) -> Volume {
             assert_ne!(root, "E:\\", "a probe that panics");
             Volume::plain("Disk".into(), None, None)
         }
         let roots = ["C:\\", "E:\\"].map(DriveRoot::local).to_vec();
         let started = std::time::Instant::now();
-        let d = list_drives(roots, panics_on_e, std::time::Duration::from_secs(10));
+        let d = list_drives(
+            roots,
+            panics_on_e,
+            local_disk,
+            std::time::Duration::from_secs(10),
+        );
         assert!(started.elapsed() < std::time::Duration::from_secs(2));
         let paths: Vec<_> = d.iter().map(|d| d.path.as_str()).collect();
         assert_eq!(paths, ["C:\\"]);
@@ -805,7 +1200,6 @@ mod tests {
 
     #[test]
     fn a_local_drive_is_asked_once() {
-        use crate::core::places_unix::DriveRoot;
         let mut asked = Vec::new();
         let d = describe(DriveRoot::local("/Volumes/Stick"), |root| {
             asked.push(root.to_string());

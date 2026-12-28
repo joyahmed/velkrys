@@ -5,6 +5,8 @@
 
 use crate::core::drive::{check_label, DriveDetails};
 use crate::core::shell::{self, DriveInfo};
+#[cfg(windows)]
+use crate::core::{net_name, places_unix::DriveRoot};
 
 const GONE: &str = "That drive is not there any more.";
 #[cfg(windows)]
@@ -69,9 +71,14 @@ fn details_of(path: &str, info: &DriveInfo) -> DriveDetails {
 }
 
 /// Renames the drive at `path` and answers its new row. The file system's own label rules are
-/// checked FIRST, so a bad name never reaches the drive.
+/// checked FIRST, so a bad name never reaches the drive. A mapped network drive is renamed on this
+/// PC only (`core/net_name.rs`), and its server is never asked.
 #[tauri::command(async)]
 pub fn rename_drive(path: String, label: String) -> Result<DriveInfo, String> {
+    #[cfg(windows)]
+    if let Some(mapped) = net_name::mapped(&path) {
+        return rename_mapped(path, &mapped.share, &label);
+    }
     let before = shell::drive_info(&path).ok_or_else(|| GONE.to_string())?;
     let fs = before.file_system.as_deref().unwrap_or("unknown");
     let label = check_label(fs, &label)?;
@@ -84,6 +91,15 @@ pub fn rename_drive(path: String, label: String) -> Result<DriveInfo, String> {
         })?;
     log::info!("rename_drive: ok, {} chars", label.chars().count());
     Ok(after)
+}
+
+#[cfg(windows)]
+fn rename_mapped(path: String, share: &str, name: &str) -> Result<DriveInfo, String> {
+    let name = net_name::check_name(name)?;
+    net_name::rename(&path, share, &name).map_err(|e| format!("Drive not renamed: {e}"))?;
+    log::info!("rename_drive: network, {} chars", name.chars().count());
+    let now = shell::known(&path);
+    Ok(shell::unanswered_row(DriveRoot::local(&path), Some(now)))
 }
 
 /// Linux: the row of the same device, when the new label moved the mount point.
@@ -184,7 +200,10 @@ mod tests {
     fn rename_drive_refuses_a_bad_label_before_touching_the_drive() {
         let Some(first) = shell::drives()
             .into_iter()
-            .find(|d| d.file_system.is_some())
+            // ⛔ never a network drive: there an empty name is allowed and takes the real one away
+            .find(|d| {
+                d.file_system.is_some() && d.drive_type != crate::core::drive::DriveType::Network
+            })
         else {
             return; // a machine that lists no drive with a known file system
         };
@@ -196,6 +215,27 @@ mod tests {
                 "{err}"
             );
         }
+    }
+
+    /// The whole rename of a real local drive, through the command itself. ⛔ Only a throwaway
+    /// disk: under 2 GB and already called VKTEST. Run it as administrator: this test program
+    /// has no elevated copy of itself to start.
+    /// `VELKRYS_RENAME_DRIVE=T:\ cargo test --lib live_rename_a_local_drive -- --ignored`
+    #[test]
+    #[cfg(windows)]
+    #[ignore = "renames the test disk named by VELKRYS_RENAME_DRIVE, and back"]
+    fn live_rename_a_local_drive() {
+        let root = std::env::var("VELKRYS_RENAME_DRIVE").expect("VELKRYS_RENAME_DRIVE");
+        let before = shell::drive_info(&root).expect("the drive is there");
+        assert_eq!(before.label, "VKTEST", "not the test disk");
+        assert!(before.total_bytes.is_some_and(|b| b < 2 << 30), "too big");
+        assert!(before.can_rename, "{before:?}");
+        let after = rename_drive(root.clone(), "Renamed".into()).unwrap();
+        assert_eq!(after.label, "Renamed");
+        let read = crate::core::drive_windows::probe(&root).label;
+        assert_eq!(read.as_deref(), Some("Renamed"));
+        let back = rename_drive(root, "VKTEST".into()).unwrap();
+        assert_eq!(back.label, "VKTEST");
     }
 
     #[test]

@@ -36,6 +36,13 @@ export const useDriveRenameBox = () => {
     set draft(v: string) {
       driveRename.draft = v;
     },
+    /** A network drive only: the name is this PC's, and an empty box gives the share's back. */
+    get note() {
+      return driveRename.target?.network ? 'Name for this PC only' : undefined;
+    },
+    get placeholder() {
+      return driveRename.target?.network ? 'Share’s own name' : undefined;
+    },
     onkeydown,
     onblur: () => void driveRename.commit(),
     focus,

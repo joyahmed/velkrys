@@ -24,8 +24,10 @@
 // while a call is still running, and — the bad one — `loaded` latched `true` with the error wiped,
 // which takes the "Try again" button off the screen *and* makes `load()` skip for the session.
 import {
+  createKnownFolder,
   drives as fetchDrives,
   knownFolders as fetchKnownFolders,
+  missingKnownFolders as fetchMissingKnownFolders,
   oneDriveRoot as fetchOneDriveRoot,
 } from '$lib/api/shell';
 import { cloudSyncStatus } from '$lib/api/fs';
@@ -34,9 +36,15 @@ import { network } from '$lib/state/network.svelte';
 import type { SyncStatus } from '$lib/types/fs';
 import type { DriveInfo, KnownFolder } from '$lib/types/shell';
 import { relativeUnder, samePath } from '$lib/utils/path';
+import { onLinux } from '$lib/utils/platform';
 
 class PlacesState {
   knownFolders = $state<KnownFolder[]>([]);
+  /**
+   * Linux only: the known folders the system names but that do not exist. Kept apart from
+   * `knownFolders`, whose every entry can be opened; the sidebar shows these faded.
+   */
+  missingFolders = $state<KnownFolder[]>([]);
   drives = $state<DriveInfo[]>([]);
   /** `C:\Users\alex\OneDrive` when the client is set up; null otherwise */
   oneDriveRoot = $state<string | null>(null);
@@ -95,6 +103,7 @@ class PlacesState {
    * be left empty with a spinner no one is left to lower.
    */
   #foldersGeneration = 0;
+  #missingGeneration = 0;
   #drivesGeneration = 0;
   #oneDriveGeneration = 0;
 
@@ -116,7 +125,12 @@ class PlacesState {
     // ⛔ Nothing is assigned here. Each loader maintains its own field, its own error, its own
     // spinner and its own half of `loaded`, under its own generation guard — a `reload` that has
     // been overtaken must not get a say in any of it just because it resolved last.
-    await Promise.allSettled([this.#loadFolders(), this.#loadDrives(), this.#loadOneDrive()]);
+    await Promise.allSettled([
+      this.#loadFolders(),
+      this.#loadMissing(),
+      this.#loadDrives(),
+      this.#loadOneDrive(),
+    ]);
   }
 
   async #loadFolders() {
@@ -140,6 +154,23 @@ class PlacesState {
         this.foldersLoading = false;
         this.#syncLoaded();
       }
+    }
+  }
+
+  /**
+   * Windows and macOS always have these folders, so only Linux asks. ⛔ Never touches `loaded` or
+   * `foldersError`: without this list the sidebar only lacks its faded rows.
+   */
+  async #loadMissing() {
+    if (!onLinux()) return;
+    const generation = ++this.#missingGeneration;
+    const current = () => generation === this.#missingGeneration;
+    try {
+      const folders = await fetchMissingKnownFolders();
+      if (current()) this.missingFolders = folders;
+    } catch (e) {
+      logError('places.missingKnownFolders', e);
+      if (current()) this.missingFolders = [];
     }
   }
 
@@ -203,8 +234,18 @@ class PlacesState {
   }
 
   /** The Folders section only. */
-  retryFolders() {
-    return this.#loadFolders();
+  async retryFolders() {
+    await Promise.all([this.#loadFolders(), this.#loadMissing()]);
+  }
+
+  /**
+   * Make a folder from `missingFolders`, ask for both lists again, and answer the path that was
+   * made. ⚠️ Rejects when the OS refuses; the caller says so.
+   */
+  async createFolder(folder: KnownFolder): Promise<string> {
+    const path = await createKnownFolder(folder.key);
+    await this.retryFolders();
+    return path;
   }
 }
 

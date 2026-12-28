@@ -16,7 +16,7 @@ import { network } from '$lib/state/network.svelte';
 import { wsl } from '$lib/state/wsl.svelte';
 import { isRemoteShare, shareParts, shareRootOf } from '$lib/utils/network';
 import type { Location } from '$lib/types/location';
-import type { KnownFolderKey } from '$lib/types/shell';
+import type { KnownFolder, KnownFolderKey } from '$lib/types/shell';
 import {
   APPLICATIONS,
   GALLERY,
@@ -42,6 +42,8 @@ export interface SidebarItem {
   tag?: string;
   /** set on a built-in Quick access folder, so Unpin can hide it rather than edit `pins` */
   knownKey?: KnownFolderKey;
+  /** a built-in folder that does not exist (Linux): faded, no `location`, a click offers to make it */
+  missing?: KnownFolder;
   /** a drive's fill (0..1), its "N GB free of M GB" and how full it reads; absent when the OS
    * would not say */
   usage?: DriveUsage;
@@ -90,6 +92,33 @@ export const knownKeyOf = (path: string): KnownFolderKey | undefined =>
 /** The built-in Quick access folders the person has not unpinned. */
 export const visibleKnownFolders = () =>
   places.knownFolders.filter((f) => !settings.isKnownFolderHidden(f.key));
+
+const knownFolderRow = (f: KnownFolder, target: Pick<SidebarItem, 'location' | 'missing'>) => ({
+  key: f.key,
+  label: f.label,
+  ...target,
+  pinned: true,
+  knownKey: f.key,
+  ...knownFolderIcons[f.key],
+});
+
+const KNOWN_ORDER = Object.keys(knownFolderIcons);
+
+/** The built-in folders, the ones that do not exist (Linux) in their usual place among them. */
+const knownFolderRows = (): SidebarItem[] => {
+  const rows: SidebarItem[] = visibleKnownFolders().map((f) =>
+    knownFolderRow(f, { location: pathLocation(f.path) }),
+  );
+  // the two lists load apart, so for a moment a folder can be in both: the real one wins
+  const missing = places.missingFolders.filter(
+    (f) =>
+      !settings.isKnownFolderHidden(f.key) && !places.knownFolders.some((k) => k.key === f.key),
+  );
+  if (missing.length === 0) return rows;
+  return [...rows, ...missing.map((f) => knownFolderRow(f, { missing: f }))].sort(
+    (a, b) => KNOWN_ORDER.indexOf(a.key) - KNOWN_ORDER.indexOf(b.key),
+  );
+};
 
 /** Home, Gallery, OneDrive and the Bin, minus the ones the person unpinned. */
 const shown = (items: SidebarItem[]) =>
@@ -223,14 +252,7 @@ export const sidebarSections: SidebarSection[] = [
           pinned: true,
         },
       ]),
-      ...visibleKnownFolders().map((f) => ({
-        key: f.key,
-        label: f.label,
-        location: pathLocation(f.path),
-        pinned: true,
-        knownKey: f.key,
-        ...knownFolderIcons[f.key],
-      })),
+      ...knownFolderRows(),
       ...settings.pins
         .filter((path) => path !== '')
         .map((path) => {

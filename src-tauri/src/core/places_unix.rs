@@ -20,17 +20,18 @@ const XDG_KEYS: [(&str, &str); 6] = [
     ("XDG_VIDEOS_DIR", "videos"),
 ];
 
-/// The known folders `user-dirs.dirs` names, as `(key, path)`.
+/// The known folders `user-dirs.dirs` names, as `(key, path)`; `None` is a folder the person
+/// switched off there, which is not the same as one the file does not name.
 ///
 /// ⚠️ The file is shell-ish, not INI: `XDG_MUSIC_DIR="$HOME/Musique"`. Per the xdg-user-dirs
 /// spec a value is either `"$HOME/<relative>"` or an absolute path, always double-quoted;
 /// `#` starts a comment. Localised names (`Bureau`, `Téléchargements`) are the reason this is
 /// read at all, so nothing here assumes English. A value that is `$HOME` itself means the
-/// folder is disabled, so it is left out, and the caller's fallback applies. Anything else
-/// (a relative path, an unknown variable) is skipped rather than guessed at.
+/// folder is switched off. Anything else (a relative path, an unknown variable) is skipped
+/// rather than guessed at.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub fn parse_user_dirs(text: &str, home: &Path) -> Vec<(&'static str, PathBuf)> {
-    let mut out: Vec<(&'static str, PathBuf)> = Vec::new();
+pub fn parse_user_dirs(text: &str, home: &Path) -> Vec<(&'static str, Option<PathBuf>)> {
+    let mut out: Vec<(&'static str, Option<PathBuf>)> = Vec::new();
     for line in text.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -49,12 +50,10 @@ pub fn parse_user_dirs(text: &str, home: &Path) -> Vec<(&'static str, PathBuf)> 
             .unwrap_or(value);
         let path = if let Some(rest) = value.strip_prefix("$HOME") {
             let rest = rest.trim_start_matches('/');
-            if rest.is_empty() {
-                continue; // `"$HOME/"`: the folder is disabled
-            }
-            home.join(rest)
+            // `"$HOME/"`: the folder is switched off
+            (!rest.is_empty()).then(|| home.join(rest))
         } else if value.starts_with('/') {
-            PathBuf::from(value)
+            Some(PathBuf::from(value))
         } else {
             continue;
         };
@@ -368,24 +367,35 @@ XDG_DOCUMENTS_DIR="$HOME/Docs perso"
         assert_eq!(
             got,
             vec![
-                ("desktop", home.join("Bureau")),
-                ("downloads", home.join("Téléchargements")),
-                ("music", PathBuf::from("/srv/musique")),
+                ("desktop", Some(home.join("Bureau"))),
+                ("downloads", Some(home.join("Téléchargements"))),
+                ("music", Some(PathBuf::from("/srv/musique"))),
+                // `"$HOME/"`: switched off, which is not the same as no line at all
+                ("videos", None),
                 // the later line wins
-                ("documents", home.join("Docs perso")),
+                ("documents", Some(home.join("Docs perso"))),
             ]
         );
     }
 
     #[test]
-    fn user_dirs_leaves_out_a_disabled_or_missing_entry() {
+    fn user_dirs_leaves_out_a_missing_entry() {
         let got = parse_user_dirs(USER_DIRS_FR, Path::new("/home/alex"));
-        // `"$HOME/"` is disabled; Pictures has no line; Templates and Public are not known
-        // folders
-        for key in ["videos", "pictures"] {
-            assert!(got.iter().all(|(k, _)| *k != key), "{key} in {got:?}");
+        // Pictures has no line; Templates and Public are not known folders
+        assert!(got.iter().all(|(k, _)| *k != "pictures"), "{got:?}");
+        assert_eq!(got.len(), 5);
+    }
+
+    #[test]
+    fn user_dirs_switched_off_is_said_and_the_later_line_wins() {
+        let home = Path::new("/home/alex");
+        for off in ["$HOME", "$HOME/"] {
+            let text = format!("XDG_MUSIC_DIR=\"$HOME/Music\"\nXDG_MUSIC_DIR=\"{off}\"\n");
+            assert_eq!(parse_user_dirs(&text, home), [("music", None)], "{off}");
         }
-        assert_eq!(got.len(), 4);
+        let text = "XDG_MUSIC_DIR=\"$HOME/\"\nXDG_MUSIC_DIR=\"$HOME/Music\"\n";
+        let on = [("music", Some(home.join("Music")))];
+        assert_eq!(parse_user_dirs(text, home), on);
     }
 
     #[test]

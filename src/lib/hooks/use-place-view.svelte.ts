@@ -89,7 +89,7 @@ export const usePlaceView = () => {
       const drive = tile?.kind === 'drive' ? places.driveAt(tile.path) : undefined;
       if (!drive) return;
       e.preventDefault();
-      // the menu offers no Rename here either (network, optical, a root that cannot be relabelled)
+      // the menu offers no Rename here either (optical, a share off Windows, a root that cannot be relabelled)
       if (drive.canRename !== true) return void actions.notify(DRIVE_NOT_RENAMEABLE);
       const why = renameRefusal(drive);
       if (why !== null) actions.notify(why);

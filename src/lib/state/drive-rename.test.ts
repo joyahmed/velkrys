@@ -29,6 +29,7 @@ const drive = (path: string, label: string): DriveInfo => ({
   freeBytes: null,
 });
 const D = drive('D:\\', 'Data');
+const V: DriveInfo = { ...drive('V:\\', 'Zetta'), driveType: 'network' };
 
 describe('driveRename', () => {
   let retry: ReturnType<typeof vi.spyOn>;
@@ -88,6 +89,39 @@ describe('driveRename', () => {
     expect(driveRename.isTarget('D:\\', 'tile')).toBe(true);
     expect(driveRename.isTarget('D:\\', 'sidebar')).toBe(false);
     expect(driveRename.isTarget('E:\\', 'tile')).toBe(false);
+  });
+
+  it('a drive with two sidebar rows opens the box on the row that asked, not on both', () => {
+    driveRename.start(V, 'sidebar', 'net:V:\\');
+    expect(driveRename.isTarget('net:V:\\', 'sidebar')).toBe(true);
+    expect(driveRename.isTarget('V:\\', 'sidebar')).toBe(false);
+    expect(driveRename.isTarget('pin:V:\\', 'sidebar')).toBe(false);
+  });
+
+  it('an emptied name on a network drive is sent: it takes the name of this PC away', async () => {
+    vi.mocked(renameDrive).mockResolvedValue(drive('V:\\', 'share'));
+    driveRename.start(V, 'sidebar');
+    driveRename.draft = '  ';
+    await driveRename.commit();
+    expect(renameDrive).toHaveBeenCalledWith('V:\\', '');
+    expect(retry).toHaveBeenCalledTimes(1);
+    await driveRename.commitFor(V, ' ');
+    expect(renameDrive).toHaveBeenCalledTimes(2);
+  });
+
+  it('a network drive with no name to take away makes no call', async () => {
+    const bare = { ...V, label: '' };
+    driveRename.start(bare, 'sidebar');
+    await driveRename.commit();
+    await driveRename.commitFor(bare, '');
+    expect(renameDrive).not.toHaveBeenCalled();
+  });
+
+  it('knows whether the open box is a network drive', () => {
+    driveRename.start(V, 'tile');
+    expect(driveRename.target?.network).toBe(true);
+    driveRename.start(D, 'tile');
+    expect(driveRename.target?.network).toBe(false);
   });
 
   it('a Mac mount point that changes moves a tab and a pin with it', async () => {

@@ -44,6 +44,7 @@ pub mod elevate;
 pub mod min_size;
 pub mod mounts;
 pub mod net;
+pub mod net_name;
 pub mod ops;
 // "Open with" (plan 15 G.61): shared shape and Windows here, the Mac and Linux sources beside.
 pub mod open_with;

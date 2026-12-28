@@ -145,6 +145,21 @@ mod tests {
     }
 
     #[test]
+    fn a_zip_path_with_spaces_and_bangla_letters_arrives_whole() {
+        let zip = abs(&["Users", "alex", "আমার ছবি", "ঢাকা trip (২).zip"]);
+        for arg in [zip.clone(), format!("\"{zip}\"")] {
+            let l = parse(&args(&[&arg]), &cwd());
+            assert_eq!(l.path.as_deref(), Some(zip.as_str()));
+            assert_eq!(l.select, None);
+        }
+        let l = parse(&args(&["আমার ছবি.zip"]), &cwd());
+        assert_eq!(
+            l.path,
+            Some(cwd().join("আমার ছবি.zip").to_string_lossy().into_owned())
+        );
+    }
+
+    #[test]
     fn a_relative_path_resolves_against_cwd() {
         let l = parse(&args(&["src"]), &cwd());
         assert_eq!(

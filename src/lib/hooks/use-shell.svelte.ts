@@ -35,6 +35,12 @@ import { applications } from '$lib/state/applications.svelte';
 import { recycle } from '$lib/state/recycle.svelte';
 import { openInExplorer } from '$lib/api/recycle';
 import { classifyLaunchArg } from '$lib/utils/shell-arg';
+import {
+  besideFile,
+  launchPlace,
+  openLaunchedFile,
+  type LaunchPlace,
+} from '$lib/state/launch-place';
 import { places } from '$lib/state/places.svelte';
 import { residency } from '$lib/state/residency.svelte';
 import { search } from '$lib/state/search.svelte';
@@ -81,7 +87,7 @@ const applyExternalDrag = (e: ExternalDragEvent) => {
  * hidden item ("Show in folder" on a dotfile) turns "show hidden" on first, or the selection
  * would land nowhere.
  */
-const applyLaunch = async (launch: Launch, tab = tabs.active) => {
+export const applyLaunch = async (launch: Launch, tab = tabs.active) => {
   actions.cancelRename(); // a launch mid-rename would commit the box against the wrong folder
   // A shell folder Velkrys does not show (Control Panel, Network, `shell:AppsFolder`…) goes back
   // to Explorer; the tab stays where it is. This PC and the Recycle Bin are our own places.
@@ -95,17 +101,32 @@ const applyLaunch = async (launch: Launch, tab = tabs.active) => {
     if (!tab.path) await tab.navigate(startLocation(settings.startPlace), { replace: true });
     return;
   }
-  const target = launch.path ? parseLocation(launch.path) : startLocation(settings.startPlace);
-  await tab.navigate(target, { replace: true });
+  let place: LaunchPlace = launch.path
+    ? await launchPlace(launch.path)
+    : { to: startLocation(settings.startPlace), select: null, openWithApp: false };
+  await tab.navigate(place.to, { replace: true });
+  // an archive that cannot be read leaves the tab where it was, and a launch's tab is blank
+  if (place.to.kind === 'archive' && tab.error !== null) {
+    actions.notify(tab.error, 'error');
+    place = besideFile(place.to.archive);
+    await tab.navigate(place.to, { replace: true });
+  }
   await restoreSession(launch);
-  if (!launch.select) return;
-  if (selectPlan(launch.select, tab.visible, tab.entries) === 'reveal-hidden') {
+  const select = launch.select ?? place.select;
+  if (!select) return;
+  if (selectPlan(select, tab.visible, tab.entries) === 'reveal-hidden') {
     settings.showHidden = true;
     actions.notify(
-      `${locationLabel(pathLocation(launch.select))} is hidden — Show hidden items was turned on`,
+      `${locationLabel(pathLocation(select))} is hidden — Show hidden items was turned on`,
     );
   }
-  selection.reveal(launch.select);
+  selection.reveal(select);
+  if (!place.openWithApp) return;
+  try {
+    await openLaunchedFile(select);
+  } catch (e) {
+    actions.notify(String(e), 'error');
+  }
 };
 
 /**

@@ -1,7 +1,9 @@
 <!-- One folder in Home or This PC: coloured glyph, name beside it. -->
 <script lang="ts">
   import type { PlaceTile } from '$lib/data/place-tiles';
+  import DriveRenameBox from '$lib/components/ui/DriveRenameBox.svelte';
   import Glyph from '$lib/components/ui/Glyph.svelte';
+  import { driveRename } from '$lib/state/drive-rename.svelte';
 
   interface Props {
     tile: Extract<PlaceTile, { kind: 'folder' }>;
@@ -12,6 +14,9 @@
     oncontextmenu?: (e: MouseEvent) => void;
   }
   let { tile, tabindex, onopen, oncontextmenu }: Props = $props();
+
+  // a drive pinned to Home is a folder tile, and its menu has Rename too
+  const renaming = $derived(driveRename.isTarget(tile.key, 'tile'));
 </script>
 
 <div
@@ -25,5 +30,8 @@
   onkeydown={(e) => e.key === 'Enter' && onopen()}
 >
   <Glyph name={tile.glyph} size={40} color={tile.color} class="h-12 w-12" />
-  <span class="min-w-0 flex-1 truncate text-sm leading-4" title={tile.label}>{tile.label}</span>
+  {#if renaming}<span class="relative flex min-w-0 flex-1"><DriveRenameBox /></span>{:else}<span
+      class="min-w-0 flex-1 truncate text-sm leading-4"
+      title={tile.label}>{tile.label}</span
+    >{/if}
 </div>

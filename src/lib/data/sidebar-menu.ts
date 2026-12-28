@@ -32,10 +32,10 @@ export const sidebarMenuFor = (
   const known = item.knownKey;
   // Home, Gallery, OneDrive and the Bin are not folders: listed means pinned, unpinning hides
   const builtIn = isSidebarKey(item.key) ? item.key : undefined;
-  // a built-in folder is "pinned" by being listed; unpinning hides it, re-pinning its path shows it
+  // a built-in folder is "pinned" by being listed, with a path or missing (Linux); unpinning hides
+  // it, re-pinning its path shows it
   const pinned = () =>
-    builtIn !== undefined ||
-    (path !== null && (known !== undefined || settings.pins.includes(path)));
+    builtIn !== undefined || known !== undefined || (path !== null && settings.pins.includes(path));
   return [
     {
       kind: 'item',
@@ -80,6 +80,6 @@ export const sidebarMenuFor = (
       visible: () => path !== null,
       run: () => path && on.openTerminal(path),
     },
-    ...(drive ? driveMenuItems(drive, surface, on.drive ?? driveMenuHandlers) : []),
+    ...(drive ? driveMenuItems(drive, surface, on.drive ?? driveMenuHandlers, item.key) : []),
   ];
 };

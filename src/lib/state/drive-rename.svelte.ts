@@ -1,6 +1,6 @@
 // Renaming a drive in place (plan 23.7): one box at a time, in the sidebar or on a This PC tile
 // (`target` names which), or from the file list through `commitFor`. Same keys as a file: an empty
-// or unchanged name makes no call. No undo entry (see the plan's Inverses): the label is one
+// or unchanged name makes no call, except that an emptied network drive gets its share's name back. No undo entry (see the plan's Inverses): the label is one
 // Rename away, and Ctrl+Z replaying a UAC or password prompt would be a surprise.
 import { renameDrive } from '$lib/api/drive';
 import { notices } from '$lib/state/notices.svelte';
@@ -12,22 +12,34 @@ import { samePath } from '$lib/utils/path';
 
 export type RenameSurface = 'sidebar' | 'tile';
 
+/** Its name lives on this PC only, and taking it away brings the share's own back. */
+const isNetwork = (drive: DriveInfo) => drive.driveType === 'network';
+
 class DriveRenameState {
-  /** The drive whose name is being edited, and where its box is drawn. */
-  target = $state<{ path: string; surface: RenameSurface } | null>(null);
+  /**
+   * The drive whose name is being edited, and where its box is drawn. ⚠️ `row` is the key of the
+   * one row or tile: a mapped drive is listed under Drives and Network (and can be pinned), and two
+   * boxes at once would take the focus from each other, the blur closing both.
+   */
+  target = $state<{
+    path: string;
+    surface: RenameSurface;
+    row: string;
+    network: boolean;
+  } | null>(null);
   draft = $state('');
   #label = '';
 
-  /** Whether the box on `surface` for the drive at `path` is the open one. */
-  isTarget(path: string, surface: RenameSurface) {
+  /** Whether the open box is the one on this row or tile (`row` is its key). */
+  isTarget(row: string, surface: RenameSurface) {
     const t = this.target;
-    return t !== null && t.surface === surface && samePath(t.path, path);
+    return t !== null && t.surface === surface && t.row === row;
   }
 
-  start = (drive: DriveInfo, surface: RenameSurface | 'list') => {
+  start = (drive: DriveInfo, surface: RenameSurface | 'list', row = drive.path) => {
     // the file list edits in its own row box (`actions.startRename`), not here
     if (surface === 'list') return;
-    this.target = { path: drive.path, surface };
+    this.target = { path: drive.path, surface, row, network: isNetwork(drive) };
     this.draft = drive.label;
     this.#label = drive.label;
   };
@@ -42,14 +54,14 @@ class DriveRenameState {
     const name = this.draft.trim();
     // cleared first: Enter and the blur it causes must not send the name twice
     this.target = null;
-    if (!t || name === '' || name === this.#label) return;
+    if (!t || name === this.#label || (name === '' && !t.network)) return;
     await this.#rename(t.path, name);
   };
 
   /** The file list's rename of a drive row: the name already typed, no box of ours. */
   commitFor = async (drive: DriveInfo, name: string) => {
     const typed = name.trim();
-    if (typed === '' || typed === drive.label) return;
+    if (typed === drive.label || (typed === '' && !isNetwork(drive))) return;
     await this.#rename(drive.path, typed);
   };
 

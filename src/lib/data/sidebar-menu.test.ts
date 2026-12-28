@@ -80,6 +80,25 @@ describe('the sidebar menu', () => {
     ]);
   });
 
+  it('Rename on each row of a mapped drive names that row (Drives, Network, a pin)', () => {
+    const v = {
+      path: 'V:\\',
+      label: 'Zetta',
+      totalBytes: null,
+      freeBytes: null,
+      driveType: 'network' as const,
+      canRename: true,
+    };
+    places.drives = [v];
+    for (const key of ['V:\\', 'net:V:\\', 'pin:V:\\']) {
+      const rename = vi.fn();
+      const drive = { copyPath: vi.fn(), rename, eject: vi.fn(), properties: vi.fn() };
+      const row: SidebarItem = { ...item('V:\\'), key };
+      void entry(sidebarMenuFor(row, { ...on, drive }), 'rename-drive').run();
+      expect(rename).toHaveBeenCalledWith(v, 'sidebar', key);
+    }
+  });
+
   it('a drive row adds Copy as path, Rename, Eject (USB only) and Properties', () => {
     const shownKeys = (m: MenuItem[]) =>
       m.filter((i) => i.kind === 'item' && (i.visible?.() ?? true)).map((i) => i.key);

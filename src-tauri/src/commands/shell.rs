@@ -27,6 +27,31 @@ pub fn known_folders() -> Vec<KnownFolder> {
     f
 }
 
+/// The known folders this account does not have yet (Linux; empty elsewhere). Only looks.
+#[tauri::command(async)]
+pub fn missing_known_folders() -> Vec<KnownFolder> {
+    // no profile is already an error line in `known_folders`
+    let f = shell::user_profile()
+        .map(|p| shell::missing_known_folders(&p))
+        .unwrap_or_default();
+    let keys: Vec<_> = f.iter().map(|f| f.key).collect();
+    log::info!("missing_known_folders: {} folder(s) {keys:?}", f.len());
+    f
+}
+
+/// Creates one missing known folder and answers its path. ⛔ Takes a key, never a path.
+#[tauri::command(async)]
+pub fn create_known_folder(key: String) -> Result<String, String> {
+    let profile = shell::user_profile().ok_or("There is no home folder to create it in")?;
+    let made = shell::create_known_folder(&profile, &key);
+    // the error text holds the path, so the log says only which one (A.4)
+    match &made {
+        Ok(_) => log::info!("create_known_folder: {key:?} is there"),
+        Err(_) => log::warn!("create_known_folder: {key:?} could not be created"),
+    }
+    made
+}
+
 /// The OneDrive root, when the client is set up and its folder exists.
 #[tauri::command(async)]
 pub fn one_drive_root() -> Option<String> {

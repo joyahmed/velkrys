@@ -11,7 +11,8 @@ export type DriveSurface = 'sidebar' | 'tile' | 'list';
 
 export interface DriveMenuHandlers {
   copyPath: (path: string) => unknown;
-  rename: (drive: DriveInfo, surface: DriveSurface) => unknown;
+  /** `row`: the key of the sidebar row or tile it was asked on; one drive can have several */
+  rename: (drive: DriveInfo, surface: DriveSurface, row: string) => unknown;
   eject: (drive: DriveInfo) => unknown;
   properties: (drive: DriveInfo) => unknown;
 }
@@ -38,11 +39,15 @@ const RENAMEABLE_FS = new Set([
 export const unsupportedRename = (fileSystem: string) =>
   `Renaming isn't supported for ${fileSystem} drives.`;
 
-/** F2 on a drive the menu offers no Rename for (network, optical, a root that cannot be relabelled). */
+/** F2 on a drive the menu offers no Rename for (optical, a share off Windows, a root that cannot be relabelled). */
 export const DRIVE_NOT_RENAMEABLE = 'This drive can’t be renamed here.';
 
-/** `null` when the drive can be renamed (or its file system is unknown: the OS decides), else why not. */
+/**
+ * `null` when the drive can be renamed (or its file system is unknown: the OS decides), else why
+ * not. A network drive's name is kept on this PC, so the server's file system has no say in it.
+ */
 export const renameRefusal = (drive: DriveInfo): string | null => {
+  if (drive.driveType === 'network') return null;
   const fs = drive.fileSystem;
   if (!fs || RENAMEABLE_FS.has(fs.toLowerCase())) return null;
   return unsupportedRename(fs);
@@ -50,18 +55,19 @@ export const renameRefusal = (drive: DriveInfo): string | null => {
 
 /**
  * The rows a drive adds, divider first: Eject (removable only), Copy as path (not on the list,
- * which has its own), Rename (not on network, optical or a root that cannot be relabelled), and
- * Properties / Get Info. An unsupported file system keeps its Rename row: clicking it says why.
+ * which has its own), Rename (`canRename`: not on optical, a share off Windows, or a root that
+ * cannot be relabelled), and Properties / Get Info. An unsupported file system keeps its Rename row: clicking it says why.
  */
 export const driveMenuItems = (
   drive: DriveInfo,
   surface: DriveSurface,
   on: DriveMenuHandlers,
+  row = drive.path,
 ): MenuItem[] => {
   const rename = (): unknown => {
     const why = renameRefusal(drive);
     if (why !== null) return notices.push({ kind: 'info', message: why });
-    return on.rename(drive, surface);
+    return on.rename(drive, surface, row);
   };
   return [
     { kind: 'divider', key: 'd-drive' },

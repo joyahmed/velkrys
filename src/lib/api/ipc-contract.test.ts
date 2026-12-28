@@ -16,7 +16,7 @@ import type { fileProps, folderDriveKind } from '$lib/api/props';
 import type { ptyFollow } from '$lib/api/pty';
 import type { recycleList } from '$lib/api/recycle';
 import type { takeLastSession } from '$lib/api/session';
-import type { drives, knownFolders } from '$lib/api/shell';
+import type { drives, knownFolders, missingKnownFolders } from '$lib/api/shell';
 import type { driveDetails } from '$lib/api/drive';
 import type { shellVerbs, detectCommonCommands, shellMenu } from '$lib/api/shell-verbs';
 import type { systemTheme } from '$lib/api/theme';
@@ -299,6 +299,13 @@ const cases: Record<string, unknown> = {
   }),
   known_folders: {
     array: obj<Ret<typeof knownFolders>[number]>({
+      key: { oneOf: ['desktop', 'downloads', 'documents', 'pictures', 'music', 'videos'] },
+      label: str,
+      path: str,
+    }),
+  },
+  missing_known_folders: {
+    array: obj<Ret<typeof missingKnownFolders>[number]>({
       key: { oneOf: ['desktop', 'downloads', 'documents', 'pictures', 'music', 'videos'] },
       label: str,
       path: str,

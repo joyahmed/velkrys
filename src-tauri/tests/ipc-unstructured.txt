@@ -17,6 +17,7 @@ startup_painted  # answers ()
 compress_entries  # string, number, or Vec<String> response
 user_profile  # string, number, or Vec<String> response
 one_drive_root  # string, number, or Vec<String> response
+create_known_folder  # string, number, or Vec<String> response
 read_settings  # serde_json::Value, the frontend types it unknown
 write_settings  # answers ()
 read_undo_log  # serde_json::Value, the frontend sanitizes it (utils/undo-records.ts)

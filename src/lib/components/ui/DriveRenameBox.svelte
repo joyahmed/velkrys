@@ -16,6 +16,9 @@
 <NameField
   bind:draft={box.draft}
   {centered}
+  label="Drive name"
+  note={box.note}
+  placeholder={box.placeholder}
   onkeydown={box.onkeydown}
   onblur={box.onblur}
   focus={box.focus}

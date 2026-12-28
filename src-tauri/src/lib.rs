@@ -442,6 +442,8 @@ pub fn run() {
             commands::drive::rename_drive,
             commands::drive::eject_drive,
             commands::shell::known_folders,
+            commands::shell::missing_known_folders,
+            commands::shell::create_known_folder,
             commands::shell::user_profile,
             commands::shell::one_drive_root,
             commands::recent::recent_files,
