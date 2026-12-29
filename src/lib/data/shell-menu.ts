@@ -28,6 +28,9 @@ export const VELKRYS_VERBS: ReadonlySet<string> = new Set([
   'copyaspath',
   // Velkrys's own Eject row (plan 23) runs the drive eject; the shell's copy would bypass it
   'eject',
+  // these pin in File Explorer's list, which Velkrys never shows; "Pin to sidebar" is the one here
+  'pintohome',
+  'unpinfromhome',
 ]);
 
 /** The row that holds the shell's place while it is asked. */

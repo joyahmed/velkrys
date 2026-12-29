@@ -76,6 +76,19 @@ describe('shellRows', () => {
     expect(labels(rows)).toEqual(['Share']);
   });
 
+  it("drops the shell's Quick access pin: it pins in File Explorer, not in Velkrys", () => {
+    const rows = shellRows(
+      [
+        node('Pin to Quick access', 1, { verb: 'pintohome' }),
+        node('Unpin from Quick access', 2, { verb: 'unpinfromhome' }),
+        node('Pin to Start', 3, { verb: 'pintostartscreen' }),
+      ],
+      [],
+      () => undefined,
+    );
+    expect(rows.map((r) => (r.kind === 'divider' ? '' : r.label))).toEqual(['Pin to Start']);
+  });
+
   it('keeps submenus, maps ids to run, and drops a submenu its filtering emptied', async () => {
     const run = vi.fn();
     const tree = [
